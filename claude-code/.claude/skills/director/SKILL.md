@@ -60,21 +60,24 @@ desde `HEAD` o desde `--base <ref>`.
 
 El director no salta entre carpetas: **cada worker vive en la suya** con
 `--cwd`. Así cada uno carga el `CLAUDE.md`/`AGENTS.md` de su repo y respeta sus
-reglas (el de `~/taligent` propone antes de tocar sistemas de la empresa; el de
-dotfiles sigue `AGENTS.md`), y sus permisos de edición quedan acotados a ese
-repo.
+reglas (el de dotfiles sigue `AGENTS.md`), y sus permisos de edición quedan
+acotados a ese repo.
 
 ```bash
 D=~/.claude/skills/director/spawn-worker.sh
-$D w-taligent --cwd ~/taligent  --where workspace --results "$RUN" --task "…"
-$D w-kobo     --cwd ~/kobo      --where workspace --results "$RUN" --task "…"
+COE="$HOME/Library/CloudStorage/GoogleDrive-kevin.barroso@taligent.com.ar/Unidades compartidas/Taligent - Brain/coe"
+$D w-coe      --cwd "$COE"      --where workspace --results "$RUN" --task "…"
 $D w-dots     --cwd ~/.dotfiles --where worktree --branch fix-x --results "$RUN" --task "…"
 ```
 
+- `$COE` es la unidad compartida *Taligent - Brain* del Drive, la fuente única
+  del CoE. La ruta tiene espacios: siempre entre comillas. No es un repo git,
+  así que no admite `--where worktree`.
+
 - Con carpetas distintas, un **space por carpeta** (`--where workspace`).
-- Un worker que necesita **dos carpetas** (ej. escribe en `~/taligent` y lee el
-  design system de `~/ds-taligent`): `--cwd` la principal, `--add-dir` la otra
-  (repetible).
+- Un worker que necesita **dos carpetas** (ej. escribe en `$COE` y lee el
+  modelo de `~/Github/taligent/taligent_coe_architect`): `--cwd` la principal,
+  `--add-dir` la otra (repetible).
 - **Dónde se para el director**: tarea de un repo → en ese repo. Tarea que cruza
   varios → arrancá en `$RUN`, para que ningún `CLAUDE.md` de proyecto sesgue el
   reparto; el director solo necesita leer los resultados.
