@@ -1,9 +1,10 @@
 {
-  "zoom": 1.0,
+  "zoom": 1,
   "sounds": {
     "enabled": true
   },
-  "minimum_contrast": 1.0,
+  "minimum_contrast": 1,
   "appearance": "dark",
-  "theme": "frostmourne"
+  "theme": "frostmourne",
+  "ui_font": "Al Bayan"
 }
