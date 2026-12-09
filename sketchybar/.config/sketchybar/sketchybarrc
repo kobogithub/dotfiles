@@ -28,7 +28,7 @@ sketchybar --bar \
     corner_radius=10 \
     border_width=2 \
     border_color="$BAR_BORDER" \
-    blur_radius=20 \
+    blur_radius=0 \
     padding_left=6 \
     padding_right=6 \
     color="$BAR_BG"
