@@ -395,3 +395,42 @@ Si `systemsetup -setremotelogin on` no logra prenderlo, es porque pide **Acceso
 a Disco Completo** para la terminal: el camino corto es Ajustes → General →
 Compartir → Inicio de sesión remoto.
 
+
+# tareas y tareas-poller
+
+La cola de tareas de Hermes. `tareas` corre en la Raspberry y guarda las tareas
+en un SQLite (`~/.local/share/tareas/tareas.db`). Hermes las escribe ahí, y la Mac
+mini las toma por SSH con una clave restringida a `tareas --ssh`. `tareas-poller`
+corre en la Mac cada 60 s
+(LaunchAgent `macos/Library/LaunchAgents/com.kobo.tareas-poller.plist`): toma una
+tarea, lanza un director con `hc run` (skill director, §7 «Modo cola»), le
+entrega las respuestas que Kevin da por Telegram y cierra la tarea con el PR.
+
+Estados: `pendiente → tomada → esperando_aprobacion → terminada | fallida`. Una
+tarea tomada cuyo lease vence vuelve a pendiente, y al tercer intento queda
+fallida.
+
+## Uso
+
+```bash
+# En la Pi (Hermes)
+tareas agregar --repo personal/meeting-memory --titulo "..." --prompt "..."
+tareas listar                    # las activas; --estado fallida, etc.
+tareas responder 7 si --nota "dale"
+
+# En la Mac
+tareas-poller                    # una vuelta (lo hace el LaunchAgent)
+tareas-poller estado             # tareas con director vivo en esta Mac
+tareas-poller pedir-ok 7 "..."   # lo usa el director
+tareas-poller terminar 7 <PR>    # lo usa el director
+```
+
+El campo `repo` es relativo a `TAREAS_REPOS_DIR` (default `~/Github`). Una tarea
+que apunta fuera de esa carpeta o a un repo que no existe queda fallida.
+
+## Por SSH solo se puede trabajar, no aprobar
+
+Con `--ssh`, `tareas` lee `SSH_ORIGINAL_COMMAND` y solo acepta `tomar`,
+`renovar`, `pedir-ok`, `respuestas`, `entregada`, `terminar`, `fallar` y `ver`.
+`agregar` y `responder` quedan solo para Hermes en la Pi: un worker no puede
+crearse trabajo ni aprobarse a sí mismo.

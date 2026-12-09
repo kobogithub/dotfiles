@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.kobo.tareas-poller</string>
+
+    <!-- Una vuelta de la cola de tareas de Hermes: entrega respuestas, revisa
+         directores y toma una tarea nueva si hay lugar. Ver
+         scripts/.local/bin/tareas-poller. -->
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/zsh</string>
+        <string>-lc</string>
+        <string>$HOME/.local/bin/tareas-poller ciclo</string>
+    </array>
+
+    <!-- Cada 60 segundos. Editar y recargar (launchctl bootout/bootstrap)
+         para cambiar la frecuencia. -->
+    <key>StartInterval</key>
+    <integer>60</integer>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>StandardOutPath</key>
+    <string>/tmp/com.kobo.tareas-poller.log</string>
+    <key>StandardErrorPath</key>
+    <string>/tmp/com.kobo.tareas-poller.log</string>
+</dict>
+</plist>

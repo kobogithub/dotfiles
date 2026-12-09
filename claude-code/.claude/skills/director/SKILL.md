@@ -1,6 +1,6 @@
 ---
 name: director
-description: Dirigir agentes worker en Herdr.app — partir una tarea, lanzar varios agentes (Claude, Codex, Kiro, OpenCode…) en panes, spaces o worktrees propios, esperarlos, leer sus resultados y consolidar. Usar cuando Kevin pida "dirigí", "hacé de director", "repartilo en agentes", "lanzá workers en herdr", o quiera trabajo en paralelo visible en herdr. NO usar para delegar algo chico que un subagente nativo resuelve; esto abre sesiones completas que cuestan.
+description: Dirigir agentes worker en Herdr.app — partir una tarea, lanzar varios agentes (Claude, Codex, Kiro, OpenCode…) en panes, spaces o worktrees propios, esperarlos, leer sus resultados y consolidar. Usar cuando Kevin pida "dirigí", "hacé de director", "repartilo en agentes", "lanzá workers en herdr", o quiera trabajo en paralelo visible en herdr. También cuando el primer mensaje empieza con «Modo cola de la skill director» (lo lanza tareas-poller; ver §7). NO usar para delegar algo chico que un subagente nativo resuelve; esto abre sesiones completas que cuestan.
 ---
 
 # Director — dirigir workers en Herdr.app
@@ -149,6 +149,47 @@ encargaste.
 4. **Worktrees: no los borres.** Contale la rama y el path, y que decida él si
    mergea, abre PR o lo descarta
    (`git worktree remove ~/.worktrees/<repo>/<rama>` + `git branch -D <rama>`).
+
+## 7. Modo cola
+
+Cuando el primer mensaje empieza con «Modo cola de la skill director», no te
+lanzó Kevin: te lanzó `tareas-poller`, el LaunchAgent que toma tareas de la
+cola de Hermes en la Raspberry. Kevin no está mirando la terminal. Todo lo de
+arriba vale, salvo estas diferencias:
+
+- **El reparto sale de la tarea**, no de una conversación. Escribí `plan.md`
+  igual, con el número de tarea arriba, y lanzá sin pedir confirmación hasta
+  **3 workers**. Si hacen falta más, pedí OK (ver abajo) antes de lanzar.
+- **Workers sin ventana**: lanzalos con `spawn-worker.sh … --headless` y
+  `--where worktree` (o `workspace` si no editan código). `split` no existe en
+  este modo: no hay tab del director.
+- **Pedir aprobación** — donde las secciones 0 y 5 dicen "mostrale a Kevin y
+  esperá", acá es:
+
+  ```bash
+  tareas-poller pedir-ok <id> "<qué necesitás, de qué worker y por qué>"
+  ```
+
+  Hermes se lo manda a Kevin por Telegram. La respuesta te llega como mensaje
+  («Respuesta de Kevin a tu pedido de aprobación: si|no…»). Mientras esperás,
+  `hc wait --children any`: el mensaje te despierta igual. Con un «si»,
+  recién ahí `hc keys <worker> <tecla>`; con un «no», no lo apruebes y cerrá
+  ese worker.
+- **Cerrar** — en vez de contarle la rama a Kevin: commiteá en el worktree,
+  `git push` de la rama, abrí el PR con `gh pr create` y cerrá la tarea con el
+  link:
+
+  ```bash
+  tareas-poller terminar <id> "<link del PR>"
+  ```
+
+  Si la tarea no se puede hacer: `tareas-poller fallar <id> "<motivo>"`.
+  Después terminá tu sesión: si salís sin cerrar la tarea, el poller la marca
+  fallida.
+- **Los worktrees no se borran** tampoco acá: el PR es la entrega y la rama la
+  decide Kevin.
+- El lease de la tarea lo renueva el poller mientras tu terminal esté viva:
+  no tenés que hacer nada para que no venza.
 
 ## Gotchas comprobados
 

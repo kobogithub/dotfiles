@@ -1,0 +1,297 @@
+#!/usr/bin/env bash
+
+# tareas-poller - Lado Mac de la cola de tareas de Hermes
+#
+# Uso:
+#   tareas-poller [ciclo]               una vuelta (lo corre el LaunchAgent)
+#   tareas-poller estado                tareas activas de esta Mac
+#   tareas-poller pedir-ok ID MOTIVO    para el director: pide aprobacion a Kevin
+#   tareas-poller terminar ID RESULTADO para el director: cierra con el link del PR
+#   tareas-poller fallar ID MOTIVO      para el director: cierra como fallida
+#   tareas-poller -h | --help
+#
+# Cada vuelta:
+#   1. Entrega a cada director las respuestas que Kevin dio por Hermes.
+#   2. Revisa cada director vivo: renueva su lease, y si quedo `blocked` pide
+#      aprobacion; si termino sin cerrar la tarea, la marca fallida.
+#   3. Si hay lugar, toma una tarea nueva y lanza un director con hc run.
+#
+# Habla con la Pi por SSH con una clave restringida a `tareas --ssh`
+# (Host kobo-pi-tareas en ~/.ssh/config). Lo lanza el LaunchAgent
+# macos/Library/LaunchAgents/com.kobo.tareas-poller.plist.
+#
+# Variables (todas opcionales):
+#   TAREAS_SSH_HOST       host SSH de la cola          (default kobo-pi-tareas)
+#   TAREAS_WORKER         nombre de esta Mac en la cola (default hostname corto)
+#   TAREAS_REPOS_DIR      raiz de los repos; el campo repo de la tarea es
+#                         relativo a esta carpeta     (default ~/Github)
+#   TAREAS_MAX_DIRECTORES directores en paralelo      (default 1)
+
+set -e
+set -o pipefail
+
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+
+TAREAS_SSH_HOST="${TAREAS_SSH_HOST:-kobo-pi-tareas}"
+TAREAS_WORKER="${TAREAS_WORKER:-$(hostname -s)}"
+TAREAS_REPOS_DIR="${TAREAS_REPOS_DIR:-$HOME/Github}"
+TAREAS_MAX_DIRECTORES="${TAREAS_MAX_DIRECTORES:-1}"
+
+STATE_DIR="$HOME/.local/state/tareas"
+ACTIVAS_DIR="$STATE_DIR/activas"
+LOG_FILE="$STATE_DIR/poller.log"
+LOCK_DIR="$STATE_DIR/poller.lock"
+DIRECTOR_SKILL="$HOME/.claude/skills/director"
+# Prefijo del motivo cuando el pedido lo arma el poller porque el director
+# quedo blocked: la respuesta se entrega como tecla, no como mensaje.
+PREFIJO_BLOQUEO="bloqueo:"
+
+# Muestra la ayuda del encabezado
+usage() {
+    sed -n '3,30p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+# Escribe una linea con fecha en el log
+log() {
+    mkdir -p "$STATE_DIR"
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" >> "$LOG_FILE"
+}
+
+# Verifica que esten las herramientas que usa el poller
+check_tools() {
+    local tool
+    for tool in ssh hc jq python3; do
+        if ! command -v "$tool" >/dev/null 2>&1; then
+            echo "❌ Falta $tool" >&2
+            return 1
+        fi
+    done
+}
+
+# Corre un comando de `tareas` en la Pi. Los argumentos viajan con shlex.join
+# porque del otro lado los parsea shlex.split, sin shell de por medio.
+remoto() {
+    local linea
+    linea=$(python3 -c 'import shlex, sys; print(shlex.join(sys.argv[1:]))' "$@")
+    ssh -o BatchMode=yes -o ConnectTimeout=10 "$TAREAS_SSH_HOST" "$linea"
+}
+
+# Nombre de la terminal de hc del director de una tarea
+nombre_director() {
+    echo "dir-$1"
+}
+
+# Estado de un director: live/finished y su status (working, blocked, ...)
+# Imprime "state status msg" o "missing" si hc no lo conoce.
+estado_director() {
+    local name="$1" info
+    if ! info=$(hc get "$name" --json 2>/dev/null); then
+        echo "missing"
+        return 0
+    fi
+    jq -r '"\(.state) \(.status.state // "none") \(.status.msg // "")"' <<<"$info"
+}
+
+# 1. Entregar las respuestas de Kevin a los directores que las esperan
+entregar_respuestas() {
+    local respuestas linea id respuesta motivo name
+    respuestas=$(remoto respuestas "$TAREAS_WORKER") || return 0
+    while IFS= read -r linea; do
+        [[ -z "$linea" ]] && continue
+        id=$(jq -r '.id' <<<"$linea")
+        respuesta=$(jq -r '.respuesta' <<<"$linea")
+        motivo=$(jq -r '.motivo // ""' <<<"$linea")
+        name=$(nombre_director "$id")
+        local entregado=0
+        if [[ "$motivo" == "$PREFIJO_BLOQUEO"* ]]; then
+            # El director estaba en un dialogo de permiso: si = la opcion
+            # por defecto (Yes), no = cancelar.
+            if [[ "$respuesta" == si* ]]; then
+                hc keys "$name" enter >/dev/null 2>&1 && entregado=1
+            else
+                hc keys "$name" esc >/dev/null 2>&1 && entregado=1
+            fi
+        else
+            hc send "$name" "Respuesta de Kevin a tu pedido de aprobación: $respuesta" \
+                >/dev/null 2>&1 && entregado=1
+        fi
+        if [[ "$entregado" -eq 0 ]]; then
+            # Se reintenta en la proxima vuelta; si el director murio, el
+            # paso 2 marca la tarea fallida.
+            log "tarea $id: no pude entregar la respuesta a $name"
+            continue
+        fi
+        remoto entregada "$id" "$TAREAS_WORKER" >/dev/null
+        log "tarea $id: respuesta entregada a $name ($respuesta)"
+    done < <(jq -c '.[]' <<<"$respuestas")
+}
+
+# 2. Revisar cada director vivo de esta Mac
+revisar_directores() {
+    local archivo id name estado state status msg tarea
+    [[ -d "$ACTIVAS_DIR" ]] || return 0
+    for archivo in "$ACTIVAS_DIR"/*; do
+        [[ -f "$archivo" ]] || continue
+        id=$(basename "$archivo")
+        name=$(nombre_director "$id")
+        estado=$(estado_director "$name")
+        state="${estado%% *}"
+        status=$(awk '{print $2}' <<<"$estado")
+        msg=$(cut -d' ' -f3- <<<"$estado")
+
+        if [[ "$state" == "live" ]]; then
+            remoto renovar "$id" "$TAREAS_WORKER" >/dev/null || true
+            if [[ "$status" == "blocked" ]]; then
+                tarea=$(remoto ver "$id") || continue
+                # Pedir una sola vez: si ya esta esperando, no repetir
+                if [[ "$(jq -r '.estado' <<<"$tarea")" == "tomada" ]]; then
+                    remoto pedir-ok "$id" "$TAREAS_WORKER" \
+                        --motivo "$PREFIJO_BLOQUEO $msg" >/dev/null
+                    log "tarea $id: $name quedó blocked, se pidió aprobación ($msg)"
+                fi
+            fi
+            continue
+        fi
+
+        # El director ya no corre: si no cerró la tarea, se marca fallida
+        tarea=$(remoto ver "$id") || { rm -f "$archivo"; continue; }
+        case "$(jq -r '.estado' <<<"$tarea")" in
+            tomada|esperando_aprobacion)
+                remoto fallar "$id" "$TAREAS_WORKER" \
+                    --motivo "el director terminó ($state) sin cerrar la tarea" >/dev/null || true
+                log "tarea $id: $name terminó sin cerrar, marcada fallida"
+                ;;
+        esac
+        rm -f "$archivo"
+    done
+}
+
+# Cantidad de directores activos en esta Mac
+contar_activos() {
+    local total=0 archivo
+    [[ -d "$ACTIVAS_DIR" ]] || { echo 0; return 0; }
+    for archivo in "$ACTIVAS_DIR"/*; do
+        [[ -f "$archivo" ]] && total=$((total + 1))
+    done
+    echo "$total"
+}
+
+# Primer mensaje del director: la tarea y las reglas del modo cola
+prompt_director() {
+    local id="$1" titulo="$2" prompt="$3"
+    cat <<EOF
+Modo cola de la skill director (leé la sección «Modo cola» antes de arrancar).
+Tarea #$id${titulo:+ — $titulo}
+
+$prompt
+
+Reglas del modo cola:
+- Para pedir aprobación a Kevin: tareas-poller pedir-ok $id "<qué necesitás y por qué>". La respuesta te llega como mensaje.
+- Al terminar: abrí el PR y corré tareas-poller terminar $id "<link del PR>".
+- Si no se puede: tareas-poller fallar $id "<motivo>".
+EOF
+}
+
+# 3. Tomar una tarea nueva y lanzar su director
+tomar_y_lanzar() {
+    local tarea id repo titulo prompt repo_path name rc=0
+    if [[ "$(contar_activos)" -ge "$TAREAS_MAX_DIRECTORES" ]]; then
+        return 0
+    fi
+    tarea=$(remoto tomar "$TAREAS_WORKER") || rc=$?
+    [[ "$rc" -eq 3 ]] && return 0
+    [[ "$rc" -ne 0 ]] && { log "❌ no pude consultar la cola (ssh $TAREAS_SSH_HOST, código $rc)"; return 1; }
+
+    id=$(jq -r '.id' <<<"$tarea")
+    repo=$(jq -r '.repo' <<<"$tarea")
+    titulo=$(jq -r '.titulo // ""' <<<"$tarea")
+    prompt=$(jq -r '.prompt' <<<"$tarea")
+    name=$(nombre_director "$id")
+
+    # El repo es relativo a TAREAS_REPOS_DIR y no puede salirse de ahi
+    if [[ "$repo" == /* || "$repo" == *..* ]]; then
+        remoto fallar "$id" "$TAREAS_WORKER" --motivo "repo inválido: $repo" >/dev/null
+        log "tarea $id: repo inválido ($repo)"
+        return 0
+    fi
+    repo_path="$TAREAS_REPOS_DIR/$repo"
+    if ! git -C "$repo_path" rev-parse --show-toplevel >/dev/null 2>&1; then
+        remoto fallar "$id" "$TAREAS_WORKER" --motivo "no existe el repo $repo_path en $TAREAS_WORKER" >/dev/null
+        log "tarea $id: no existe el repo $repo_path"
+        return 0
+    fi
+
+    # --no-parent: lo lanza launchd, no hay director padre al que avisar.
+    # --outlive-parent: sobrevive a esta vuelta del poller.
+    if ! hc run --bg --json --no-parent --outlive-parent --name "$name" \
+            --label "tarea=$id" --cwd "$repo_path" \
+            -- claude --add-dir "$DIRECTOR_SKILL" \
+            --allowedTools "Bash(tareas-poller:*)" "Bash(hc:*)" \
+                "Bash($DIRECTOR_SKILL/spawn-worker.sh:*)" \
+                "Bash(git push:*)" "Bash(gh pr create:*)" \
+            -- "$(prompt_director "$id" "$titulo" "$prompt")" >/dev/null 2>&1; then
+        remoto fallar "$id" "$TAREAS_WORKER" --motivo "no arrancó el director en $TAREAS_WORKER" >/dev/null
+        log "tarea $id: no arrancó el director"
+        return 1
+    fi
+
+    mkdir -p "$ACTIVAS_DIR"
+    echo "$repo_path" > "$ACTIVAS_DIR/$id"
+    log "tarea $id: director $name lanzado en $repo_path"
+}
+
+# Una vuelta completa, sin solaparse con otra en curso
+ciclo() {
+    mkdir -p "$STATE_DIR"
+    if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+        log "ya hay una vuelta en curso, saltando"
+        return 0
+    fi
+    trap 'rmdir "$LOCK_DIR"' EXIT
+    check_tools
+    entregar_respuestas
+    revisar_directores
+    tomar_y_lanzar
+}
+
+# Valida que el id sea numerico
+check_id() {
+    if [[ ! "$1" =~ ^[0-9]+$ ]]; then
+        echo "❌ ID inválido: $1" >&2
+        exit 2
+    fi
+}
+
+main() {
+    local cmd="${1:-ciclo}"
+    case "$cmd" in
+        ciclo)
+            ciclo
+            ;;
+        estado)
+            ls "$ACTIVAS_DIR" 2>/dev/null || true
+            ;;
+        pedir-ok|terminar|fallar)
+            if [[ $# -lt 3 ]]; then
+                usage >&2
+                exit 2
+            fi
+            check_id "$2"
+            case "$cmd" in
+                pedir-ok) remoto pedir-ok "$2" "$TAREAS_WORKER" --motivo "$3" ;;
+                terminar) remoto terminar "$2" "$TAREAS_WORKER" --resultado "$3" ;;
+                fallar)   remoto fallar "$2" "$TAREAS_WORKER" --motivo "$3" ;;
+            esac
+            ;;
+        -h|--help)
+            usage
+            ;;
+        *)
+            echo "❌ Comando desconocido: $cmd" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+}
+
+main "$@"

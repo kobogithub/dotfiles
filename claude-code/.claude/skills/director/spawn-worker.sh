@@ -10,6 +10,7 @@
 #                   [--where split|workspace|worktree] [--kind claude]
 #                   [--model haiku] [--cwd DIR] [--branch NAME] [--base REF]
 #                   [--add-dir DIR]...   (carpetas extra que el worker puede tocar)
+#                   [--headless]         (sin ventana: no usa herdr-app; modo cola)
 #
 # Los worktrees van en ~/.worktrees/<repo>/<rama>.
 
@@ -38,6 +39,7 @@ base=""
 task=""
 results=""
 extra_dirs=()
+headless=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -50,6 +52,7 @@ while [[ $# -gt 0 ]]; do
         --task)       task="$2"; shift 2 ;;
         --results)    results="$2"; shift 2 ;;
         --add-dir)    extra_dirs+=("$2"); shift 2 ;;
+        --headless)   headless=1; shift ;;
         -h|--help)    usage; exit 0 ;;
         *)            die "opción desconocida: $1" ;;
     esac
@@ -57,7 +60,7 @@ done
 
 [[ -n "${HC_TERMINAL_ID:-}" ]] || die "no estoy corriendo dentro de Herdr.app (falta HC_TERMINAL_ID)"
 command -v hc >/dev/null 2>&1 || die "falta hc"
-command -v herdr-app >/dev/null 2>&1 || die "falta herdr-app"
+[[ "$headless" -eq 1 ]] || command -v herdr-app >/dev/null 2>&1 || die "falta herdr-app"
 command -v jq >/dev/null 2>&1 || die "falta jq"
 [[ -n "$results" ]] || die "falta --results <dir>: el worker escribe ahí su resultado"
 [[ -n "$task" ]] || die "falta --task: la tarea va en el arranque, un send a un agente que bootea se puede perder"
@@ -71,6 +74,8 @@ done
 # Abre un space nuevo para el worker. space.new siempre arranca con una shell:
 # se guarda su terminal para matarla cuando el worker ya este en el tab.
 new_space() {
+    # Sin ventana (modo cola) no hay space: el worker vive solo en hc
+    [[ "$headless" -eq 1 ]] && return 0
     local created
     created=$(herdr-app "do" space.new --name "$name" --folder "$1" --tab "$name") \
         || die "herdr-app no creó el space: $created"
@@ -85,6 +90,8 @@ tab=""
 seed=""
 case "$where" in
     split)
+        # Sin ventana no hay tab del director donde ponerlo
+        [[ "$headless" -eq 1 ]] && die "--headless no admite --where split: usá workspace o worktree"
         # Mismo tab que el director: hc lo muestra como un pane al lado
         read -r space tab < <(herdr-app ls | jq -r --arg t "$HC_TERMINAL_ID" '
             .spaces[] | .id as $s | .tabs[]
@@ -139,8 +146,12 @@ fi
 
 # 3. Arrancar. --outlive-parent: el worker sobrevive a la sesión del director.
 # Las etiquetas herdr.* lo muestran en el space/tab que se eligió arriba.
+place_labels=()
+if [[ "$headless" -eq 0 ]]; then
+    place_labels=(--label "herdr.space=$space" --label "herdr.tab=$tab")
+fi
 if ! started=$(hc run --bg --json --name "$name" --cwd "$cwd" --outlive-parent \
-        --label "herdr.space=$space" --label "herdr.tab=$tab" \
+        ${place_labels[@]+"${place_labels[@]}"} \
         -- "$kind" ${agent_args[@]+"${agent_args[@]}"} "$task" 2>&1); then
     cleanup_place
     grep -q -i "name" <<<"$started" && die "el nombre $name ya está en uso: $started"

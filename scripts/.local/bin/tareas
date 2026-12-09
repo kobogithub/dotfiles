@@ -1,0 +1,373 @@
+#!/usr/bin/env python3
+"""tareas - Cola de tareas de Hermes en la Raspberry (SQLite).
+
+Hermes escribe tareas en la cola; los workers de la Mac mini las toman por SSH
+con una clave restringida a este script (`command="tareas --ssh"` en el
+authorized_keys de la Pi). Todo sale en JSON por stdout.
+
+Uso local (Hermes, en la Pi):
+  tareas agregar --repo REPO --prompt TEXTO [--titulo TEXTO]
+  tareas listar [--estado ESTADO]
+  tareas ver ID
+  tareas responder ID si|no [--nota TEXTO]
+
+Uso remoto (el poller de la Mac; son los unicos permitidos con --ssh):
+  tareas tomar WORKER [--lease SEG]
+  tareas renovar ID WORKER [--lease SEG]
+  tareas pedir-ok ID WORKER --motivo TEXTO
+  tareas respuestas WORKER
+  tareas entregada ID WORKER
+  tareas terminar ID WORKER --resultado TEXTO
+  tareas fallar ID WORKER --motivo TEXTO
+  tareas ver ID
+
+Estados: pendiente -> tomada -> esperando_aprobacion -> terminada | fallida.
+Una tarea `tomada` cuyo lease vence vuelve a `pendiente`; al tercer intento
+fallido queda `fallida`. Una tarea `esperando_aprobacion` no vence: espera a
+una persona.
+
+La base vive en $TAREAS_DB (default ~/.local/share/tareas/tareas.db).
+Codigos de salida: 0 ok, 1 error, 2 uso, 3 nada que tomar o tarea no encontrada.
+"""
+
+import argparse
+import json
+import os
+import shlex
+import sqlite3
+import sys
+import time
+
+DB_PATH = os.environ.get(
+    "TAREAS_DB", os.path.expanduser("~/.local/share/tareas/tareas.db")
+)
+LEASE_DEFAULT = 900
+MAX_INTENTOS = 3
+ESTADOS = ("pendiente", "tomada", "esperando_aprobacion", "terminada", "fallida")
+# Lo unico que puede pedir la Mac. agregar y responder quedan solo para Hermes:
+# un worker no puede crearse trabajo ni aprobarse a si mismo.
+REMOTOS = {
+    "tomar", "renovar", "pedir-ok", "respuestas", "entregada",
+    "terminar", "fallar", "ver",
+}
+
+ESQUEMA = """
+CREATE TABLE IF NOT EXISTS tareas (
+    id                  INTEGER PRIMARY KEY,
+    titulo              TEXT,
+    repo                TEXT NOT NULL,
+    prompt              TEXT NOT NULL,
+    estado              TEXT NOT NULL DEFAULT 'pendiente'
+                        CHECK (estado IN ('pendiente', 'tomada',
+                               'esperando_aprobacion', 'terminada', 'fallida')),
+    worker              TEXT,
+    lease_hasta         INTEGER,
+    intentos            INTEGER NOT NULL DEFAULT 0,
+    motivo              TEXT,
+    respuesta           TEXT,
+    respuesta_entregada INTEGER NOT NULL DEFAULT 0,
+    resultado           TEXT,
+    creada_en           INTEGER NOT NULL,
+    actualizada_en      INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS tareas_estado ON tareas (estado, id);
+"""
+
+
+class ErrorTarea(Exception):
+    """Error esperable: se informa en JSON y sale con su codigo."""
+
+    def __init__(self, mensaje, codigo=1):
+        super().__init__(mensaje)
+        self.codigo = codigo
+
+
+def conectar():
+    """Abre la base, la crea si falta y deja el esquema al dia."""
+    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
+    con = sqlite3.connect(DB_PATH, timeout=10, isolation_level=None)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA journal_mode=WAL")
+    con.executescript(ESQUEMA)
+    return con
+
+
+def ahora():
+    return int(time.time())
+
+
+def fila(row):
+    return dict(row) if row is not None else None
+
+
+def salir(datos, codigo=0):
+    print(json.dumps(datos, ensure_ascii=False))
+    sys.exit(codigo)
+
+
+def liberar_vencidas(con):
+    """Devuelve a pendiente las tareas tomadas cuyo lease vencio."""
+    t = ahora()
+    con.execute(
+        "UPDATE tareas SET estado = 'fallida', worker = NULL, lease_hasta = NULL,"
+        " motivo = 'el lease vencio ' || intentos || ' veces', actualizada_en = ?"
+        " WHERE estado = 'tomada' AND lease_hasta < ? AND intentos >= ?",
+        (t, t, MAX_INTENTOS),
+    )
+    con.execute(
+        "UPDATE tareas SET estado = 'pendiente', worker = NULL,"
+        " lease_hasta = NULL, actualizada_en = ?"
+        " WHERE estado = 'tomada' AND lease_hasta < ?",
+        (t, t),
+    )
+
+
+def de_worker(con, tarea_id, worker, estados):
+    """Trae la tarea si es de ese worker y esta en uno de esos estados."""
+    marcas = ",".join("?" * len(estados))
+    row = con.execute(
+        f"SELECT * FROM tareas WHERE id = ? AND worker = ? AND estado IN ({marcas})",
+        (tarea_id, worker, *estados),
+    ).fetchone()
+    if row is None:
+        raise ErrorTarea(
+            f"la tarea {tarea_id} no es de {worker} o no esta en {', '.join(estados)}",
+            3,
+        )
+    return row
+
+
+def cmd_agregar(con, a):
+    t = ahora()
+    row = con.execute(
+        "INSERT INTO tareas (titulo, repo, prompt, creada_en, actualizada_en)"
+        " VALUES (?, ?, ?, ?, ?) RETURNING *",
+        (a.titulo, a.repo, a.prompt, t, t),
+    ).fetchone()
+    salir(fila(row))
+
+
+def cmd_listar(con, a):
+    if a.estado:
+        rows = con.execute(
+            "SELECT * FROM tareas WHERE estado = ? ORDER BY id", (a.estado,)
+        )
+    else:
+        rows = con.execute(
+            "SELECT * FROM tareas WHERE estado NOT IN ('terminada', 'fallida')"
+            " ORDER BY id"
+        )
+    salir([fila(r) for r in rows])
+
+
+def cmd_ver(con, a):
+    row = con.execute("SELECT * FROM tareas WHERE id = ?", (a.id,)).fetchone()
+    if row is None:
+        raise ErrorTarea(f"no existe la tarea {a.id}", 3)
+    salir(fila(row))
+
+
+def cmd_tomar(con, a):
+    # BEGIN IMMEDIATE toma el lock de escritura antes de elegir: dos pollers
+    # nunca se quedan con la misma tarea.
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        liberar_vencidas(con)
+        t = ahora()
+        row = con.execute(
+            "UPDATE tareas SET estado = 'tomada', worker = ?, lease_hasta = ?,"
+            " intentos = intentos + 1, actualizada_en = ?"
+            " WHERE id = (SELECT id FROM tareas WHERE estado = 'pendiente'"
+            "             ORDER BY id LIMIT 1)"
+            " RETURNING *",
+            (a.worker, t + a.lease, t),
+        ).fetchone()
+        con.execute("COMMIT")
+    except Exception:
+        con.execute("ROLLBACK")
+        raise
+    if row is None:
+        salir({}, 3)
+    salir(fila(row))
+
+
+def cmd_renovar(con, a):
+    de_worker(con, a.id, a.worker, ("tomada", "esperando_aprobacion"))
+    t = ahora()
+    row = con.execute(
+        "UPDATE tareas SET lease_hasta = ?, actualizada_en = ? WHERE id = ?"
+        " RETURNING *",
+        (t + a.lease, t, a.id),
+    ).fetchone()
+    salir(fila(row))
+
+
+def cmd_pedir_ok(con, a):
+    de_worker(con, a.id, a.worker, ("tomada",))
+    row = con.execute(
+        "UPDATE tareas SET estado = 'esperando_aprobacion', motivo = ?,"
+        " respuesta = NULL, respuesta_entregada = 0, actualizada_en = ?"
+        " WHERE id = ? RETURNING *",
+        (a.motivo, ahora(), a.id),
+    ).fetchone()
+    salir(fila(row))
+
+
+def cmd_responder(con, a):
+    row = con.execute(
+        "SELECT * FROM tareas WHERE id = ? AND estado = 'esperando_aprobacion'",
+        (a.id,),
+    ).fetchone()
+    if row is None:
+        raise ErrorTarea(f"la tarea {a.id} no esta esperando aprobacion", 3)
+    respuesta = a.decision + (f": {a.nota}" if a.nota else "")
+    # Vuelve a tomada con lease nuevo: el worker sigue desde donde se freno.
+    t = ahora()
+    row = con.execute(
+        "UPDATE tareas SET estado = 'tomada', respuesta = ?,"
+        " respuesta_entregada = 0, lease_hasta = ?, actualizada_en = ?"
+        " WHERE id = ? RETURNING *",
+        (respuesta, t + LEASE_DEFAULT, t, a.id),
+    ).fetchone()
+    salir(fila(row))
+
+
+def cmd_respuestas(con, a):
+    rows = con.execute(
+        "SELECT * FROM tareas WHERE worker = ? AND estado = 'tomada'"
+        " AND respuesta IS NOT NULL AND respuesta_entregada = 0 ORDER BY id",
+        (a.worker,),
+    )
+    salir([fila(r) for r in rows])
+
+
+def cmd_entregada(con, a):
+    de_worker(con, a.id, a.worker, ("tomada",))
+    row = con.execute(
+        "UPDATE tareas SET respuesta_entregada = 1, actualizada_en = ?"
+        " WHERE id = ? RETURNING *",
+        (ahora(), a.id),
+    ).fetchone()
+    salir(fila(row))
+
+
+def cmd_terminar(con, a):
+    de_worker(con, a.id, a.worker, ("tomada", "esperando_aprobacion"))
+    row = con.execute(
+        "UPDATE tareas SET estado = 'terminada', resultado = ?,"
+        " lease_hasta = NULL, actualizada_en = ? WHERE id = ? RETURNING *",
+        (a.resultado, ahora(), a.id),
+    ).fetchone()
+    salir(fila(row))
+
+
+def cmd_fallar(con, a):
+    de_worker(con, a.id, a.worker, ("tomada", "esperando_aprobacion"))
+    row = con.execute(
+        "UPDATE tareas SET estado = 'fallida', motivo = ?, lease_hasta = NULL,"
+        " actualizada_en = ? WHERE id = ? RETURNING *",
+        (a.motivo, ahora(), a.id),
+    ).fetchone()
+    salir(fila(row))
+
+
+def parser():
+    p = argparse.ArgumentParser(
+        prog="tareas", description="Cola de tareas de Hermes (SQLite)."
+    )
+    p.add_argument(
+        "--ssh", action="store_true",
+        help="modo forced-command: lee SSH_ORIGINAL_COMMAND y solo deja los comandos remotos",
+    )
+    sub = p.add_subparsers(dest="cmd")
+
+    s = sub.add_parser("agregar")
+    s.add_argument("--repo", required=True)
+    s.add_argument("--prompt", required=True)
+    s.add_argument("--titulo")
+    s.set_defaults(fn=cmd_agregar)
+
+    s = sub.add_parser("listar")
+    s.add_argument("--estado", choices=ESTADOS)
+    s.set_defaults(fn=cmd_listar)
+
+    s = sub.add_parser("ver")
+    s.add_argument("id", type=int)
+    s.set_defaults(fn=cmd_ver)
+
+    s = sub.add_parser("tomar")
+    s.add_argument("worker")
+    s.add_argument("--lease", type=int, default=LEASE_DEFAULT)
+    s.set_defaults(fn=cmd_tomar)
+
+    s = sub.add_parser("renovar")
+    s.add_argument("id", type=int)
+    s.add_argument("worker")
+    s.add_argument("--lease", type=int, default=LEASE_DEFAULT)
+    s.set_defaults(fn=cmd_renovar)
+
+    s = sub.add_parser("pedir-ok")
+    s.add_argument("id", type=int)
+    s.add_argument("worker")
+    s.add_argument("--motivo", required=True)
+    s.set_defaults(fn=cmd_pedir_ok)
+
+    s = sub.add_parser("responder")
+    s.add_argument("id", type=int)
+    s.add_argument("decision", choices=("si", "no"))
+    s.add_argument("--nota")
+    s.set_defaults(fn=cmd_responder)
+
+    s = sub.add_parser("respuestas")
+    s.add_argument("worker")
+    s.set_defaults(fn=cmd_respuestas)
+
+    s = sub.add_parser("entregada")
+    s.add_argument("id", type=int)
+    s.add_argument("worker")
+    s.set_defaults(fn=cmd_entregada)
+
+    s = sub.add_parser("terminar")
+    s.add_argument("id", type=int)
+    s.add_argument("worker")
+    s.add_argument("--resultado", required=True)
+    s.set_defaults(fn=cmd_terminar)
+
+    s = sub.add_parser("fallar")
+    s.add_argument("id", type=int)
+    s.add_argument("worker")
+    s.add_argument("--motivo", required=True)
+    s.set_defaults(fn=cmd_fallar)
+
+    return p
+
+
+def main():
+    p = parser()
+    argv = sys.argv[1:]
+    remoto = "--ssh" in argv
+    if remoto:
+        # Con command="tareas --ssh" en authorized_keys, lo que pidio el
+        # cliente llega en SSH_ORIGINAL_COMMAND y nunca pasa por una shell.
+        original = os.environ.get("SSH_ORIGINAL_COMMAND", "")
+        try:
+            argv = shlex.split(original)
+        except ValueError as e:
+            salir({"error": f"comando mal formado: {e}"}, 2)
+        if argv and argv[0] == "tareas":
+            argv = argv[1:]
+        if not argv or argv[0] not in REMOTOS:
+            salir({"error": f"comando no permitido por SSH: {original!r}"}, 2)
+    a = p.parse_args(argv)
+    if not getattr(a, "fn", None):
+        p.print_help(sys.stderr)
+        sys.exit(2)
+    con = conectar()
+    try:
+        a.fn(con, a)
+    except ErrorTarea as e:
+        salir({"error": str(e)}, e.codigo)
+
+
+if __name__ == "__main__":
+    main()
