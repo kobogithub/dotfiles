@@ -1,24 +1,6 @@
 {
   "permissions": {
     "allow": [
-      "mcp__engram__mem_capture_passive",
-      "mcp__engram__mem_compare",
-      "mcp__engram__mem_context",
-      "mcp__engram__mem_current_project",
-      "mcp__engram__mem_doctor",
-      "mcp__engram__mem_get_observation",
-      "mcp__engram__mem_judge",
-      "mcp__engram__mem_pin",
-      "mcp__engram__mem_review",
-      "mcp__engram__mem_save",
-      "mcp__engram__mem_save_prompt",
-      "mcp__engram__mem_search",
-      "mcp__engram__mem_session_end",
-      "mcp__engram__mem_session_start",
-      "mcp__engram__mem_session_summary",
-      "mcp__engram__mem_suggest_topic_key",
-      "mcp__engram__mem_unpin",
-      "mcp__engram__mem_update",
       "mcp__plugin_engram_engram__mem_capture_passive",
       "mcp__plugin_engram_engram__mem_compare",
       "mcp__plugin_engram_engram__mem_context",
@@ -36,7 +18,8 @@
       "mcp__plugin_engram_engram__mem_session_summary",
       "mcp__plugin_engram_engram__mem_suggest_topic_key",
       "mcp__plugin_engram_engram__mem_unpin",
-      "mcp__plugin_engram_engram__mem_update"
+      "mcp__plugin_engram_engram__mem_update",
+      "mcp__codegraph__*"
     ]
   },
   "model": "opus[1m]",
@@ -75,8 +58,17 @@
     "rust-analyzer-lsp@claude-plugins-official": true,
     "engram@engram": true,
     "figma@claude-plugins-official": false,
-    "wiki@llm-wiki": true,
-    "coe@taligent-coe": true
+    "wiki@llm-wiki": false,
+    "coe@taligent-coe": true,
+    "ds@taligent-ds": true,
+    "core@taligent-coe": true,
+    "platform@taligent-coe": true,
+    "fabric-core@taligent-fabric": true,
+    "fabric-devops@taligent-fabric": true,
+    "daily.dev@synced": false,
+    "fabric-bi@taligent-fabric": true,
+    "icons8@icons8": true,
+    "transdom@synced": false
   },
   "extraKnownMarketplaces": {
     "engram": {
@@ -95,10 +87,36 @@
       "source": {
         "source": "github",
         "repo": "Taligent-SA/taligent_coe_framework"
+      },
+      "autoUpdate": true
+    },
+    "taligent-jbs": {
+      "source": {
+        "source": "directory",
+        "path": "/Users/kobo/Github/taligent/jbs_ia_framework"
+      }
+    },
+    "taligent-ds": {
+      "source": {
+        "source": "github",
+        "repo": "Taligent-SA/ds-taligent"
+      }
+    },
+    "taligent-fabric": {
+      "source": {
+        "source": "directory",
+        "path": "/Users/kobo/Github/taligent/taligent_coe_fabric_tpl"
+      }
+    },
+    "icons8": {
+      "source": {
+        "source": "github",
+        "repo": "icons8/agent-skills"
       }
     }
   },
   "pluginConfigs": {},
   "theme": "auto",
+  "switchModelsOnFlag": false,
   "agentPushNotifEnabled": true
 }
