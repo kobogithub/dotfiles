@@ -31,6 +31,8 @@ Cada directorio de primer nivel es un **paquete Stow**. Stow enlaza el contenido
 
 > ⚠️ **Editá siempre los archivos en el repo, nunca las copias enlazadas en `~`.** Como son symlinks, editar en `~` modifica el repo igual, pero conviene trabajar desde el repo para no perder el norte. Al agregar un archivo nuevo a un paquete existente, corré `stow -R <paquete>` para tomar los archivos nuevos.
 
+Lo que un paquete tiene pero **no debe terminar en `~`** (docs, plantillas) va en un `.stow-local-ignore` dentro del paquete: una regex de Perl por línea, y si tiene `/` se compara contra la ruta desde la raíz del paquete. Ese archivo **reemplaza** la lista por defecto de Stow, así que hay que repetir `README.*`. Hoy lo usan `opencode/` (`CHANGELOG.md`, `TOOLS.md`, `examples/`) y `python/` (`pyproject.toml` es una plantilla para copiar a cada proyecto: en `~` lo heredaría cualquier proyecto sin el suyo). `dotfiles-doctor` lee los mismos archivos.
+
 ## 📁 Estructura
 
 ```
@@ -146,6 +148,14 @@ El hook de herdr lo genera esa integración y **no vive en el repo**: es un arch
 que herdr sobrescribe al actualizarse. `claude-code/.claude/settings.json` lo
 invoca en cada `SessionStart`, pero tolera que falte (`|| true`), así que sin el
 paso la sesión arranca igual — solo que herdr no marca el estado del agente.
+
+`~/.claude/settings.json` es un **symlink al repo**, así que todo lo que Claude
+Code escribe ahí (`/plugin`, `/config`, permisos aceptados) aparece en el
+`git diff` de `claude-code/`: revisalo antes de commitear. Ojo con
+`herdr integration install claude`: además del hook, agrega en `SessionStart`
+una segunda entrada con la ruta absoluta (`bash '/Users/…/herdr-agent-state.sh'
+session`). Descartala, porque la que ya está versionada hace lo mismo con
+`$HOME`, y con las dos el hook corre dos veces.
 
 Los plugins de herdr son **globales por usuario** y se registran una sola vez;
 `plugin link` no copia nada, apunta al directorio del repo. Sin ese paso la
