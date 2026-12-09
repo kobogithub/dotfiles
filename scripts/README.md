@@ -125,10 +125,14 @@ algún `FAIL`, de modo que sirve como *gate* en scripts/CI.
 
 - **Stow**: cada paquete de `DOTFILE_PACKAGES` (leído de `install.sh`) está
   correctamente enlazado a este repo. Distingue *enlazado* / *no stoweado* /
-  *conflicto* (archivo real o symlink ajeno) / *symlink roto*. Replica la lista
-  de ignore por defecto de GNU Stow (`README*`, `LICENSE*`, `COPYING*`).
+  *conflicto* (archivo real o symlink ajeno) / *symlink roto*. Ignora lo mismo
+  que GNU Stow: si el paquete trae `.stow-local-ignore` usa sus patrones (que
+  reemplazan la lista por defecto, como en Stow); si no, la lista por defecto
+  (`README*`, `LICENSE*`, `COPYING*`).
 - **Tools**: herramientas clave instaladas según el SO detectado (`detect_os`:
-  arch/macos/other). Críticas → `FAIL` si faltan; opcionales → `WARN`.
+  arch/macos/other). Críticas → `FAIL` si faltan; opcionales → `WARN`. En macOS
+  `ghostty` cuenta como instalado si está `Ghostty.app`: el cask deja el binario
+  dentro de la app, fuera del PATH.
 - **Secrets**: cada `pass show <ruta>` referenciado en `zsh/.env` resuelve.
   Nunca ejecuta `.env` ni imprime valores. Si `pass` no está disponible, la
   categoría degrada a `WARN` (no `FAIL`).

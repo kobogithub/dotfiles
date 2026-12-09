@@ -156,9 +156,37 @@ parse_dotfile_packages() {
 
 # stow_ignored <ruta-relativa> - replica la lista de ignore por defecto de GNU Stow
 stow_ignored() {
-    case "$1" in
+    local rel="$1" pkgdir="$2" ignore_file pattern subject
+    ignore_file="$pkgdir/.stow-local-ignore"
+    [[ "$rel" == ".stow-local-ignore" ]] && return 0
+    # Como stow: si el paquete trae .stow-local-ignore, sus patrones REEMPLAZAN
+    # la lista por defecto. Un patron con "/" se compara contra la ruta desde la
+    # raiz del paquete ("/" + rel); sin "/", contra cada componente de la ruta.
+    if [[ -n "$pkgdir" && -f "$ignore_file" ]]; then
+        while IFS= read -r pattern || [[ -n "$pattern" ]]; do
+            pattern="${pattern%%#*}"
+            pattern="${pattern//[[:space:]]/}"
+            [[ -z "$pattern" ]] && continue
+            pattern="${pattern#^}"
+            pattern="${pattern%$}"
+            if [[ "$pattern" == */* ]]; then
+                # Si ignora una carpeta, ignora todo lo que tiene adentro
+                [[ "/$rel" =~ ^${pattern}(/|$) ]] && return 0
+            else
+                local part
+                local IFS=/
+                for part in $rel; do
+                    [[ "$part" =~ ^${pattern}$ ]] && return 0
+                done
+                unset IFS
+            fi
+        done < "$ignore_file"
+        return 1
+    fi
+    subject="$(basename "$rel")"
+    case "$subject" in
         README*|LICENSE*|COPYING*) return 0 ;;
-        *~|.stow-local-ignore|.gitignore) return 0 ;;
+        *~|.gitignore) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -211,7 +239,7 @@ check_stow_package() {
     while IFS= read -r file; do
         [[ -z "$file" ]] && continue
         rel="${file#$pkgdir/}"
-        stow_ignored "$rel" && continue
+        stow_ignored "$rel" "$pkgdir" && continue
         total=$((total + 1))
         target="$HOME/$rel"
         if [[ -L "$target" ]]; then
@@ -286,7 +314,10 @@ check_tools() {
         fi
     done
     for t in $OPTIONAL_TOOLS; do
-        if command -v "$t" >/dev/null 2>&1; then
+        # En macOS ghostty es la app (cask): el binario queda dentro del .app,
+        # fuera del PATH
+        if command -v "$t" >/dev/null 2>&1 \
+            || { [[ "$os" == "macos" && "$t" == "ghostty" ]] && [[ -d /Applications/Ghostty.app ]]; }; then
             report_check tools OK "$t" "instalado"
         else
             report_check tools WARN "$t" "no encontrado (opcional)"

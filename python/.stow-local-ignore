@@ -1,0 +1,5 @@
+# pyproject.toml es una plantilla para copiar a cada proyecto: en $HOME haria
+# que todo lo que esta bajo ~ sin pyproject propio herede su [build-system] y
+# su testpaths. Este archivo reemplaza la lista por defecto de stow.
+^/README.*
+^/pyproject\.toml

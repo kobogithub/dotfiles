@@ -1,0 +1,6 @@
+# Docs del paquete: viven en el repo, no en $HOME. Este archivo reemplaza la
+# lista por defecto de stow, asi que README va explicito.
+^/README.*
+^/CHANGELOG\.md
+^/TOOLS\.md
+^/examples
