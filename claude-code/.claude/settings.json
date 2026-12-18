@@ -68,7 +68,8 @@
     "daily.dev@synced": false,
     "fabric-bi@taligent-fabric": true,
     "icons8@icons8": true,
-    "transdom@synced": false
+    "transdom@synced": false,
+    "diagrams-architect@taligent-coe": true
   },
   "extraKnownMarketplaces": {
     "engram": {
