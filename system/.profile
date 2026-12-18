@@ -21,7 +21,12 @@ export PATH="$HOME/.local/bin:$HOME/bin:$PATH"
 # Variables de entorno
 export EDITOR=nvim
 export VISUAL=nvim
-export BROWSER=firefox
+# En macOS, `open` usa el navegador por defecto; en Linux, firefox
+# (POSIX: .profile también lo lee sh)
+case "$(uname -s)" in
+    Darwin) export BROWSER=open ;;
+    *) export BROWSER=firefox ;;
+esac
 export TERMINAL=alacritty
 
 # XDG Base Directory Specification
