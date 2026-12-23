@@ -123,3 +123,36 @@ dcupdate() {
     echo "Restarting services..."
     docker compose up -d
 }
+# Correr código no confiable (coding challenges, repos de terceros) en un
+# contenedor descartable. Monta SOLO el directorio actual en /work: nunca el
+# home, ni ~/.ssh, ni el keyring, ni variables de entorno del host.
+# Uso: sandbox [--no-net] [imagen]   (imagen por defecto: node:lts)
+sandbox() {
+    local network="bridge"
+    if [[ "$1" == "--no-net" ]]; then
+        network="none"
+        shift
+    fi
+    local image="${1:-node:lts}"
+
+    # Negarse si el directorio actual es el home o lo contiene: montarlo
+    # expondría justo lo que el sandbox tiene que proteger.
+    if [[ "$PWD" == "$HOME" || "$HOME" == "$PWD"/* ]]; then
+        echo "❌ El directorio actual es (o contiene) tu home: $PWD"
+        echo "💡 Cloná el challenge en una carpeta propia y corré sandbox desde ahí"
+        return 1
+    fi
+
+    echo "🔧 Sandbox: $image | red: $network | montado: $PWD → /work"
+    docker run --rm -it \
+        --network "$network" \
+        --cap-drop ALL \
+        --security-opt no-new-privileges \
+        --pids-limit 512 \
+        --memory 4g \
+        -e NPM_CONFIG_IGNORE_SCRIPTS=true \
+        -v "$PWD":/work \
+        -w /work \
+        "$image" \
+        bash
+}
