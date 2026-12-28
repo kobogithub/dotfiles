@@ -5,6 +5,6 @@
   },
   "minimum_contrast": 1,
   "appearance": "dark",
-  "theme": "frostmourne",
+  "theme": "dracula",
   "ui_font": "Al Bayan"
 }
