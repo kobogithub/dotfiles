@@ -1,7 +1,9 @@
 {
   "zoom": 1,
   "sounds": {
-    "enabled": true
+    "enabled": true,
+    "done": "../herdr/sounds/done.mp3",
+    "blocked": "../herdr/sounds/request.mp3"
   },
   "minimum_contrast": 1,
   "appearance": "dark",
