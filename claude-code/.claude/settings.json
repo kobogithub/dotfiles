@@ -69,7 +69,8 @@
     "fabric-bi@taligent-fabric": true,
     "icons8@icons8": true,
     "transdom@synced": false,
-    "diagrams-architect@taligent-coe": true
+    "diagrams-architect@taligent-coe": true,
+    "databricks@claude-plugins-official": true
   },
   "extraKnownMarketplaces": {
     "engram": {
