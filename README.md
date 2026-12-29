@@ -95,7 +95,7 @@ Si **Homebrew** no está instalado, `install.sh` lo instala automáticamente (sc
 
 **Dev y agentes:** `uv` · `supabase` · `railway` · `playwright-mcp` · `pyenv-virtualenv`
 
-**Secretos:** `pass` · `pinentry-mac` — `zsh/.env` llama a `pass show` en cada arranque de shell; sin esto la terminal arranca con errores y las variables quedan vacías
+**Secretos:** `pass` · `pinentry-mac` — `zsh/.env` llama a `pass show` en cada arranque de shell; sin esto la terminal arranca con errores y las variables quedan vacías. `1password` · `1password-cli` (casks) para `ops`, y `ykman` · `openssh` para la YubiKey
 
 **CLI modernas:** `ripgrep` · `zoxide` · `lazygit` · `fd` · `bat` · `git-delta` · `yq` · `lazydocker` · `btop` · `tealdeer` · `dust` · `duf`
 
@@ -163,6 +163,9 @@ tecla del buscador de sesiones no hace nada.
 
 Aparte hay que restaurar el store de `pass` (no está en el repo, por razones
 obvias) y la clave GPG que lo abre.
+
+Para **1Password**: iniciar sesión en la app, activar *Settings → Developer →
+Integrate with 1Password CLI* y probar con `op vault list`.
 
 **Kiro CLI** (agente de terminal de AWS, ex Amazon Q) es un caso aparte: su
 integración de shell **sí** está versionada en `.zshrc`, `.bashrc` y `.profile`,
@@ -287,7 +290,7 @@ Viven en el paquete `scripts/` y se enlazan a `~/.local/bin/`. Ver [`scripts/REA
 
 | Script | Alias | Qué hace |
 |---|---|---|
-| **`dotfiles-doctor`** | — | Health-check **solo lectura**: verifica que cada paquete esté bien enlazado, que las herramientas del SO estén instaladas y que los secretos de `pass` resuelvan. Reporta OK/WARN/FAIL. |
+| **`dotfiles-doctor`** | — | Health-check **solo lectura**: verifica que cada paquete esté bien enlazado, que las herramientas del SO estén instaladas y que los secretos de `pass` y 1Password resuelvan. Reporta OK/WARN/FAIL. |
 | **`alias-manager`** | `alm` | Gestiona aliases (agregar, quitar, listar, buscar, editar) en los archivos de aliases del repo. |
 | **`claude-sessions`** | `ccs` | Buscador **global** de sesiones de Claude Code con `fzf` (todos los repos); al elegir, hace `cd` al proyecto y reanuda la sesión. |
 | **`claude-usage`** | `ccu` | Análisis de **tokens y costos** de Claude Code por modelo/proyecto, con cache hit ratio; `--html` genera un dashboard. |
@@ -307,6 +310,25 @@ Viven en el paquete `scripts/` y se enlazan a `~/.local/bin/`. Ver [`scripts/REA
 ## 🔒 Secretos
 
 Los secretos **no se guardan en el repo**. `zsh/.env` (→ `~/.env`) puebla variables de entorno al iniciar la shell llamando a `pass show <ruta>` (el gestor `pass`) — por ejemplo API keys de servidores MCP o credenciales OAuth. Para agregar un secreto: guardalo en `pass` y añadí una línea `export VAR="$(pass show <ruta>)"` en `zsh/.env`. `.gitignore` excluye `*.key`, `*.pem`, `secrets/`, `*.db` y el kube config.
+
+### 1Password (solo macOS)
+
+Convive con `pass`, pero **se carga a demanda**: `op` pide autorización por terminal, y en `zsh/.env` la pediría en cada pestaña. `zsh/.env.op` guarda solo referencias (`op://vault/item/campo`), sin valores, y `ops` se las resuelve a un único comando:
+
+```bash
+ops opencode                 # opencode recibe los secretos; la shell no
+op read op://Dev/context7/credential   # leer uno solo (lo imprime)
+```
+
+| Variable | Referencia |
+|---|---|
+| `CONTEXT7_API_KEY` | `op://Dev/context7/credential` |
+| `YPF_DAIA_CHAT_WEBHOOK` | `op://Dev/ypf-daia-chat/credential` |
+| `COE_CONNECT_CHAT_WEBHOOK` | `op://Dev/coe-connect-chat/credential` |
+
+Para agregar un secreto: crealo en el vault `Dev` y sumá la línea `VAR="op://Dev/<item>/<campo>"` a `zsh/.env.op`. Deben existir **todas** las referencias: si falta una, `ops` no arranca el comando.
+
+> ⚠️ `ops` le pasa todos los secretos al comando y a sus procesos hijos. No lances `claude` así: cada comando que ejecute los heredaría. Y por SSH no sirve con la integración de la app, porque el pedido de autorización aparece en la pantalla de la Mac.
 
 ## ✨ Características principales
 
@@ -430,6 +452,7 @@ cdot            # cd ~/.dotfiles
 dotfiles-doctor # health-check de la instalación
 alm             # alias-manager (alm search <t> busca en todos, incl. .zshrc)
 als [patrón]    # buscador interactivo (fzf) de TODOS los aliases activos
+ops comando     # correr un comando con los secretos de 1Password (zsh/.env.op)
 
 # CLI modernas
 rg patrón       # ripgrep: buscar en archivos (rapidísimo)

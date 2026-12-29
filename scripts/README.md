@@ -135,7 +135,9 @@ algún `FAIL`, de modo que sirve como *gate* en scripts/CI.
   dentro de la app, fuera del PATH.
 - **Secrets**: cada `pass show <ruta>` referenciado en `zsh/.env` resuelve.
   Nunca ejecuta `.env` ni imprime valores. Si `pass` no está disponible, la
-  categoría degrada a `WARN` (no `FAIL`).
+  categoría degrada a `WARN` (no `FAIL`). En macOS también valida cada
+  referencia `op://` de `zsh/.env.op` con `op read`: puede pedirte desbloquear
+  1Password, y sin sesión degrada a `WARN`.
 - **Docs**: el listado de paquetes en el bloque "📁 Estructura" de `README.md`
   coincide exactamente con `DOTFILE_PACKAGES`. Un paquete de más o de menos en
   cualquiera de los dos lados → `WARN` nombrando el paquete y de qué lado falta

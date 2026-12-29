@@ -90,6 +90,21 @@ yz() {
     rm -f -- "$tmp"
 }
 
+# ops - corre un comando con los secretos de 1Password de .env.op, solo para ese
+# proceso (la shell no los ve). Uso: ops <comando> [args...]
+# En una terminal va sin enmascarar, para no interponer nada entre la salida y
+# las TUIs; si la salida va a un pipe o a un archivo, op tapa los secretos.
+ops() {
+    command -v op >/dev/null 2>&1 || { echo "❌ op no está instalado (brew install --cask 1password-cli)" >&2; return 1; }
+    [ $# -gt 0 ] || { echo "Uso: ops <comando> [args...]" >&2; return 2; }
+    local env_file="$HOME/.dotfiles/zsh/.env.op"
+    [ -f "$env_file" ] || { echo "❌ No existe $env_file" >&2; return 1; }
+    local -a flags
+    flags=(--env-file="$env_file")
+    [ -t 1 ] && [ -t 2 ] && flags+=(--no-masking)
+    op run "${flags[@]}" -- "$@"
+}
+
 # als - buscador interactivo (fzf) de TODOS los aliases activos (incluye .zshrc
 # y los sourceados). Uso: als [patrón]. Enter copia el alias al portapapeles.
 als() {

@@ -17,6 +17,15 @@ alguien instale por número de versión. Cada bloque es un mes.
 
 ---
 
+## 2026-12
+
+### ✨ Agregado
+- **1Password CLI** (macOS): `ops <comando>` corre un comando con los secretos
+  de `zsh/.env.op`, que versiona solo referencias `op://`. `dotfiles-doctor` las
+  valida. `pass` sigue igual.
+- **YubiKey**: `ykman` y el `openssh` de Homebrew en el Brewfile, para poder
+  usar claves SSH `ed25519-sk`. La config de SSH y la firma de commits no cambian.
+
 ## 2026-11
 
 ### ✨ Agregado

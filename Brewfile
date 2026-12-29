@@ -2,7 +2,7 @@
 # Lo consume `brew bundle` desde install.sh. Instalacion/actualizacion manual:
 #   brew bundle --file="$HOME/.dotfiles/Brewfile"
 # Equivale a SYSTEM_PACKAGES en Arch. Se omiten los que vienen con el sistema
-# o con node/python: openssh, base-devel, python-pip, python-virtualenv, npm,
+# o con node/python: base-devel, python-pip, python-virtualenv, npm,
 # zip, unzip.
 
 # --- Taps de terceros ---
@@ -43,6 +43,16 @@ brew "htop"
 # en una ventana de macOS en vez de fallar sin TTY.
 brew "pass"
 brew "pinentry-mac"
+# 1Password convive con pass: las referencias estan en zsh/.env.op y se cargan
+# a demanda con `ops <comando>`, no en cada shell.
+cask "1password"           # app; op se desbloquea a traves de ella
+cask "1password-cli"       # op
+brew "ykman"               # administrar la YubiKey (PIN, firmware)
+# El ssh de macOS no trae soporte FIDO2 completo; este hace falta para claves
+# ed25519-sk en la YubiKey. Queda antes que /usr/bin en el PATH, asi que pasa a
+# ser el ssh que usa git. Las opciones de Keychain (--apple-use-keychain) son
+# solo de Apple: para eso, /usr/bin/ssh-add.
+brew "openssh"
 
 # --- CLI modernas (mejoras de experiencia) ---
 brew "ripgrep"       # rg: grep rapidísimo

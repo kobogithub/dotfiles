@@ -6,7 +6,8 @@
 # Verifica, en modo SOLO LECTURA:
 #   - Stow:    cada paquete de DOTFILE_PACKAGES esta enlazado a este repo
 #   - Tools:   herramientas clave instaladas segun el SO detectado
-#   - Secrets: los secretos referenciados en zsh/.env resuelven en `pass`
+#   - Secrets: los secretos referenciados en zsh/.env (`pass`) y, en macOS, los
+#              de zsh/.env.op (1Password) resuelven
 #   - Docs:    el listado de paquetes en README.md coincide con DOTFILE_PACKAGES
 # Reporta OK/WARN/FAIL por categoria y sale != 0 si hay algun FAIL.
 
@@ -54,8 +55,8 @@ CAT_DOCS="OK"
 CRITICAL_TOOLS="stow git zsh nvim tmux starship atuin jq"
 OPTIONAL_TOOLS="lsd kubectl k9s docker docker-compose node yarn htop tree gh rg zoxide lazygit fd bat delta yq btop tldr dust duf lazydocker yazi pass ghostty"
 # Solo macOS: aerospace y sketchybar no existen en Linux, y herdr en Arch esta
-# solo en AUR. Chequearlas en la lista general daria WARN falso en Arch.
-MACOS_TOOLS="aerospace sketchybar herdr"
+# solo en AUR; op y ykman hoy se usan solo en la Mac. Chequearlas en la lista general daria WARN falso en Arch.
+MACOS_TOOLS="aerospace sketchybar herdr op ykman"
 
 # ---------------------------------------------------------------------------
 # Ayuda
@@ -348,13 +349,8 @@ parse_secret_refs() {
         | grep -v '^[[:space:]]*$' || true
 }
 
-check_secrets() {
-    local refs ref store
-    refs="$(parse_secret_refs)"
-    if [[ -z "$refs" ]]; then
-        report_check secrets OK "zsh/.env" "sin secretos referenciados"
-        return 0
-    fi
+check_pass_secrets() {
+    local refs="$1" ref store
     if ! command -v pass >/dev/null 2>&1; then
         report_check secrets WARN "pass" "no instalado → no se pueden verificar secretos"
         return 0
@@ -372,6 +368,50 @@ check_secrets() {
             report_check secrets FAIL "$ref" "no resuelve en pass → verifica: pass show $ref"
         fi
     done <<< "$refs"
+}
+
+# parse_op_refs - extrae las referencias op:// de zsh/.env.op (sin comentarios;
+# la ruta puede tener espacios si va entre comillas)
+parse_op_refs() {
+    [[ -f "$DOTFILES_DIR/zsh/.env.op" ]] || return 0
+    sed -nE 's/^[A-Za-z_][A-Za-z0-9_]*="?(op:\/\/[^"]+)"?[[:space:]]*$/\1/p' \
+        "$DOTFILES_DIR/zsh/.env.op"
+}
+
+check_op_secrets() {
+    local refs="$1" ref
+    if ! command -v op >/dev/null 2>&1; then
+        report_check secrets WARN "op" "no instalado → no se pueden verificar las referencias op://"
+        return 0
+    fi
+    # Sin sesion fallarian todas las referencias: avisar una vez, sin FAIL
+    if ! op vault list </dev/null >/dev/null 2>&1; then
+        report_check secrets WARN "op" "sin sesion en 1Password → verifica: op vault list"
+        return 0
+    fi
+    while IFS= read -r ref; do
+        [[ -z "$ref" ]] && continue
+        if op read "$ref" </dev/null >/dev/null 2>&1; then
+            report_check secrets OK "$ref" "resuelve"
+        else
+            report_check secrets FAIL "$ref" "no resuelve en 1Password → revisa vault, item y campo"
+        fi
+    done <<< "$refs"
+}
+
+check_secrets() {
+    local os="$1" pass_refs op_refs=""
+    pass_refs="$(parse_secret_refs)"
+    # 1Password hoy se usa solo en macOS
+    if [[ "$os" == "macos" ]]; then
+        op_refs="$(parse_op_refs)"
+    fi
+    if [[ -z "$pass_refs" && -z "$op_refs" ]]; then
+        report_check secrets OK "zsh/.env" "sin secretos referenciados"
+        return 0
+    fi
+    if [[ -n "$pass_refs" ]]; then check_pass_secrets "$pass_refs"; fi
+    if [[ -n "$op_refs" ]]; then check_op_secrets "$op_refs"; fi
 }
 
 # ---------------------------------------------------------------------------
@@ -500,7 +540,7 @@ if [[ -z "$ONLY" || "$ONLY" == "tools" ]]; then
 fi
 if [[ -z "$ONLY" || "$ONLY" == "secrets" ]]; then
     printf "%sSecrets%s\n" "$BOLD" "$NC"
-    check_secrets
+    check_secrets "$OS_TYPE"
     printf "\n"
 fi
 if [[ -z "$ONLY" || "$ONLY" == "docs" ]]; then

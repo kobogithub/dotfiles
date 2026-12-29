@@ -50,6 +50,8 @@ So changes to those alias/config files take effect on a new shell **without re-s
 
 Secrets are **not stored in the repo**. `zsh/.env` (→ `~/.env`) populates env vars at shell startup by calling `pass show <path>` (the `pass` password manager) — e.g. API keys for MCP servers, GCP OAuth creds. To add a secret: store it in `pass`, then add an `export VAR="$(pass show <path>)"` line to `zsh/.env`. `.gitignore` excludes `*.key`, `*.pem`, `secrets/`, `*.db`, and kube config.
 
+On macOS, 1Password coexists with `pass`: `zsh/.env.op` holds only `op://vault/item/field` references (never values, so it is versioned) and is **not** loaded at shell startup. `ops <command>` (in `zsh/.aliases_general`) resolves them via `op run` for that single process. Don't add `op read` to `zsh/.env`: it would prompt for authorization in every new terminal.
+
 ## Validation before committing
 
 ```bash
@@ -61,7 +63,7 @@ dotfiles-doctor              # health-check: stow links, tools, secrets (read-on
 
 Test shell config in a subshell/new terminal before committing — a malformed `.zshrc` can break login. Default branch is `dev`; commit messages use imperative mood (see `AGENTS.md`).
 
-`dotfiles-doctor` (in the `scripts` package, → `~/.local/bin/`) is a read-only diagnostic: it verifies every `DOTFILE_PACKAGES` entry is correctly stowed, the key tools for the detected OS are installed, and the `pass` secrets referenced in `zsh/.env` resolve. It reports OK/WARN/FAIL per category and exits non-zero on any FAIL. See `scripts/README.md`.
+`dotfiles-doctor` (in the `scripts` package, → `~/.local/bin/`) is a read-only diagnostic: it verifies every `DOTFILE_PACKAGES` entry is correctly stowed, the key tools for the detected OS are installed, and the secrets referenced in `zsh/.env` (`pass`) and, on macOS, `zsh/.env.op` (1Password) resolve. It reports OK/WARN/FAIL per category and exits non-zero on any FAIL. See `scripts/README.md`.
 
 ## OpenCode package
 
